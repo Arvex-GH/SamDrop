@@ -1,0 +1,37 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Protocol tests (binary formats)
+        run: bash tools/test-protocol.sh
+
+      - name: Interop tests (TLS receiver vs. Python sender)
+        run: bash tools/interop-test.sh
+
+      - name: Build APK
+        run: |
+          VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
+          bash tools/build-apk.sh --version-name "1.0.0-ci.${VERSION_CODE}" --version-code "${VERSION_CODE}"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDrop-apk
+          path: dist/*.apk
+          if-no-files-found: error
