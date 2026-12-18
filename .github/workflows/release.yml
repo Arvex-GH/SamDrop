@@ -1,0 +1,60 @@
+name: release
+
+# Builds the signed APK on a GitHub runner and attaches it to an existing release.
+# Running here (rather than on a laptop) keeps the artifact reproducible and lets the
+# repository's development key sign it consistently.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to attach the APK to (e.g. v1.0.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the released commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Protocol tests
+        run: bash tools/test-protocol.sh
+
+      - name: Interop tests
+        run: bash tools/interop-test.sh
+
+      - name: Build signed APK
+        id: build
+        run: |
+          TAG="${{ inputs.tag || github.event.release.tag_name }}"
+          VERSION="${TAG#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          bash tools/build-apk.sh --version-name "$VERSION" --version-code "${{ github.run_number }}"
+          cd dist
+          sha256sum "SamDrop-$VERSION.apk" > "SamDrop-$VERSION.apk.sha256"
+          cat "SamDrop-$VERSION.apk.sha256"
+
+      - name: Attach APK and checksum to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.tag || github.event.release.tag_name }}"
+          gh release upload "$TAG" \
+            "dist/SamDrop-${{ steps.build.outputs.version }}.apk" \
+            "dist/SamDrop-${{ steps.build.outputs.version }}.apk.sha256" \
+            --clobber
+          gh release view "$TAG" --json assets \
+            --jq '.assets[] | "\(.name)  \(.size) bytes  \(.state)"'
